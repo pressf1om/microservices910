@@ -126,8 +126,6 @@ jobs:
       github.ref_name == github.event.repository.default_branch &&
       ((github.event_name == 'workflow_dispatch' && inputs.deploy_yandex) ||
        (github.event_name == 'push' && vars.AUTO_DEPLOY_YANDEX == 'true'))
-    env:
-      IMAGE: cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
@@ -142,14 +140,14 @@ jobs:
           file: services/equipment/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ env.IMAGE }}
+          tags: cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha,scope=equipment
       - uses: yc-actions/yc-sls-container-deploy@v5
         with:
           yc-sa-json-credentials: ${{ secrets.YC_KEYS }}
           container-name: ${{ vars.YC_CONTAINER_NAME }}
           folder-id: ${{ vars.YC_FOLDER_ID }}
-          revision-image-url: ${{ env.IMAGE }}
+          revision-image-url: cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           revision-service-account-id: ${{ vars.YC_SA_ID }}
           revision-memory: 512Mb
           revision-cores: 1
