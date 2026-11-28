@@ -17,6 +17,9 @@ on:
 permissions:
   contents: read
 
+env:
+  IMAGE_REPOSITORY: ikbo6723-troetskiy-belitsky-derevyanko-kbeyan-zhernakov
+
 jobs:
   quality:
     name: Lint and test
@@ -112,7 +115,7 @@ jobs:
           context: .
           file: services/tickets/Dockerfile
           push: true
-          tags: ${{ vars.DOCKERHUB_USERNAME }}/study-tickets:${{ github.sha }}
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha,scope=tickets
 
   yandex:
@@ -124,7 +127,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && inputs.deploy_yandex) ||
        (github.event_name == 'push' && vars.AUTO_DEPLOY_YANDEX == 'true'))
     env:
-      IMAGE: cr.yandex/${{ vars.YC_REGISTRY_ID }}/study-equipment:${{ github.sha }}
+      IMAGE: cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
