@@ -1,0 +1,158 @@
+name: Microservices CI/CD
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_dockerhub:
+        description: Publish tickets to Docker Hub
+        type: boolean
+        default: false
+      deploy_yandex:
+        description: Deploy equipment to Yandex Cloud
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: study_ci
+          POSTGRES_PASSWORD: study_ci
+          POSTGRES_DB: study_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U study_ci -d study_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      rabbitmq:
+        image: rabbitmq:4-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: study_ci
+          RABBITMQ_DEFAULT_PASS: study_ci
+        ports:
+          - 5672/tcp
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      TEST_POSTGRES_URL: postgresql+asyncpg://study_ci:study_ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/study_ci
+      TEST_AMQP_URL: amqp://study_ci:study_ci@127.0.0.1:${{ job.services.rabbitmq.ports[5672] }}/
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev-lock.txt
+      - run: python -m pip install -r requirements-dev-lock.txt
+      - run: python -m ruff check .
+      - run: python -m pytest -q -rs --junitxml=test-results.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results
+          path: test-results.xml
+          if-no-files-found: warn
+
+  build:
+    name: Build ${{ matrix.service }}
+    needs: quality
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - clients
+          - staff
+          - tickets
+          - dialogs
+          - max_gateway
+          - equipment
+          - shipments
+          - analytics
+          - exports
+          - attachments
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          tags: study-${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  dockerhub:
+    name: Publish tickets to Docker Hub
+    needs: [quality, build]
+    runs-on: ubuntu-latest
+    if: >-
+      github.ref_name == github.event.repository.default_branch &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish_dockerhub) ||
+       (github.event_name == 'push' && vars.AUTO_PUBLISH_DOCKERHUB == 'true'))
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/tickets/Dockerfile
+          push: true
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/study-tickets:${{ github.sha }}
+          cache-from: type=gha,scope=tickets
+
+  yandex:
+    name: Deploy equipment to Yandex Cloud
+    needs: [quality, build]
+    runs-on: ubuntu-latest
+    if: >-
+      github.ref_name == github.event.repository.default_branch &&
+      ((github.event_name == 'workflow_dispatch' && inputs.deploy_yandex) ||
+       (github.event_name == 'push' && vars.AUTO_DEPLOY_YANDEX == 'true'))
+    env:
+      IMAGE: cr.yandex/${{ vars.YC_REGISTRY_ID }}/study-equipment:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: cr.yandex
+          username: json_key
+          password: ${{ secrets.YC_KEYS }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/equipment/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha,scope=equipment
+      - uses: yc-actions/yc-sls-container-deploy@v5
+        with:
+          yc-sa-json-credentials: ${{ secrets.YC_KEYS }}
+          container-name: ${{ vars.YC_CONTAINER_NAME }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          revision-image-url: ${{ env.IMAGE }}
+          revision-service-account-id: ${{ vars.YC_SA_ID }}
+          revision-memory: 512Mb
+          revision-cores: 1
+          revision-execution-timeout: 30
+          revision-env: |
+            DATABASE_URL=sqlite+aiosqlite:////tmp/equipment.db
+            BROKER_ENABLED=false
+            INTERNAL_API_KEY=${{ secrets.EQUIPMENT_INTERNAL_API_KEY }}
+            JWT_SECRET=${{ secrets.EQUIPMENT_JWT_SECRET }}

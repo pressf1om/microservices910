@@ -1,0 +1,15 @@
+[
+  {"prefix": "31B", "model": "H2C"},
+  {"prefix": "094", "model": "H2D"},
+  {"prefix": "239", "model": "H2D Pro"},
+  {"prefix": "093", "model": "H2S"},
+  {"prefix": "00M", "model": "X1C"},
+  {"prefix": "03W", "model": "X1E"},
+  {"prefix": "20P", "model": "X2D"},
+  {"prefix": "01P", "model": "P1S"},
+  {"prefix": "01S", "model": "P1P"},
+  {"prefix": "22E", "model": "P2S"},
+  {"prefix": "039", "model": "A1"},
+  {"prefix": "030", "model": "A1 mini"},
+  {"prefix": "26A", "model": "A2L"}
+]
