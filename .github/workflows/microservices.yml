@@ -124,36 +124,71 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       github.ref_name == github.event.repository.default_branch &&
-      ((github.event_name == 'workflow_dispatch' && inputs.deploy_yandex) ||
-       (github.event_name == 'push' && vars.AUTO_DEPLOY_YANDEX == 'true'))
+      github.event_name == 'workflow_dispatch' && inputs.deploy_yandex
+    concurrency: equipment-yandex-deploy
+    env:
+      YC_REGISTRY_ID: crp37macqeftb82dimbr
+      YC_FOLDER_ID: b1gq2r4ii8h8ces8ns84
+      YC_CONTAINER_NAME: troetskiy-belitsky-derevyanko-kbeyan-zhernakov-equipment
+      YC_CONTAINER_ID: bbavketbefuddpasdo51
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check deployment credentials
+        env:
+          YC_IAM_TOKEN: ${{ secrets.YC_IAM_TOKEN }}
+        run: |
+          if [[ -z "$YC_IAM_TOKEN" ]]; then
+            echo '::error::Add a fresh YC_IAM_TOKEN to GitHub Actions secrets before dispatching.'
+            exit 1
+          fi
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: cr.yandex
-          username: json_key
-          password: ${{ secrets.YC_KEYS }}
+          username: iam
+          password: ${{ secrets.YC_IAM_TOKEN }}
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: services/equipment/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
+          tags: cr.yandex/${{ env.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha,scope=equipment
-      - uses: yc-actions/yc-sls-container-deploy@v5
+      - name: Generate equipment credentials
+        id: equipment-credentials
+        run: |
+          internal_key=$(openssl rand -hex 32)
+          jwt_secret=$(openssl rand -hex 32)
+          echo "::add-mask::$internal_key"
+          echo "::add-mask::$jwt_secret"
+          printf 'internal_key=%s\njwt_secret=%s\n' "$internal_key" "$jwt_secret" >> "$GITHUB_OUTPUT"
+      - uses: yc-actions/yc-sls-container-deploy@4d43a2554afca02dca947a10fc29ae6239378c55 # v5
         with:
-          yc-sa-json-credentials: ${{ secrets.YC_KEYS }}
-          container-name: ${{ vars.YC_CONTAINER_NAME }}
-          folder-id: ${{ vars.YC_FOLDER_ID }}
-          revision-image-url: cr.yandex/${{ vars.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
-          revision-service-account-id: ${{ vars.YC_SA_ID }}
+          yc-iam-token: ${{ secrets.YC_IAM_TOKEN }}
+          container-name: ${{ env.YC_CONTAINER_NAME }}
+          folder-id: ${{ env.YC_FOLDER_ID }}
+          revision-image-url: cr.yandex/${{ env.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           revision-memory: 512Mb
           revision-cores: 1
           revision-execution-timeout: 30
           revision-env: |
             DATABASE_URL=sqlite+aiosqlite:////tmp/equipment.db
             BROKER_ENABLED=false
-            INTERNAL_API_KEY=${{ secrets.EQUIPMENT_INTERNAL_API_KEY }}
-            JWT_SECRET=${{ secrets.EQUIPMENT_JWT_SECRET }}
+            INTERNAL_API_KEY=${{ steps.equipment-credentials.outputs.internal_key }}
+            JWT_SECRET=${{ steps.equipment-credentials.outputs.jwt_secret }}
+      - name: Verify equipment API
+        env:
+          YC_IAM_TOKEN: ${{ secrets.YC_IAM_TOKEN }}
+          INTERNAL_API_KEY: ${{ steps.equipment-credentials.outputs.internal_key }}
+        run: |
+          url="https://${YC_CONTAINER_ID}.containers.yandexcloud.net"
+          curl --fail --silent --show-error --retry 4 --retry-all-errors --max-time 35 \
+            -H "Authorization: Bearer $YC_IAM_TOKEN" "$url/health" |
+            jq -e 'select(.service == "equipment" and .status == "ok")'
+          curl --fail-with-body --silent --show-error --max-time 35 \
+            -H "Authorization: Bearer $YC_IAM_TOKEN" -H "X-Equipment-Key: $INTERNAL_API_KEY" \
+            -H 'Content-Type: application/json' -d '{"serial_number":"00M123456789012"}' \
+            "$url/serial/resolve" | jq -e 'select(.model == "X1C")'
