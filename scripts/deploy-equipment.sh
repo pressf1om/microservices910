@@ -43,7 +43,12 @@ token=$(yc iam create-token)
 curl --fail-with-body --silent --show-error --retry 4 --retry-all-errors --max-time 35 \
     -H "Authorization: Bearer $token" "${url%/}/health"
 printf '\n'
-curl --fail-with-body --silent --show-error --max-time 35 \
-    -H "Authorization: Bearer $token" -H "X-Internal-Key: $internal_key" \
+if ! result=$(curl --fail-with-body --silent --show-error --max-time 35 \
+    -H "Authorization: Bearer $token" -H "X-Equipment-Key: $internal_key" \
     -H 'Content-Type: application/json' -d '{"serial_number":"00M123456789012"}' \
-    "${url%/}/serial/resolve" | jq -e 'select(.model == "X1C")'
+    "${url%/}/serial/resolve"); then
+    printf '%s\n' "$result" >&2
+    exit 1
+fi
+printf '%s\n' "$result"
+jq -e '.model == "X1C"' <<< "$result" >/dev/null

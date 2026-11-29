@@ -40,6 +40,8 @@ async def internal(request: Request, x_internal_key: str = Header(default="")):
 async def actor(request: Request, authorization: str = Header(default=""),
                 x_internal_key: str = Header(default="")):
     settings = request.app.state.settings
+    if settings.service_name == "equipment" and not x_internal_key:
+        x_internal_key = request.headers.get("x-equipment-key", "")
     if hmac.compare_digest(x_internal_key, settings.internal_api_key):
         return {"id": "internal", "role": "internal"}
     if not authorization.startswith("Bearer "):
