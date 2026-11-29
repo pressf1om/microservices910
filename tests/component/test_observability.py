@@ -22,6 +22,7 @@ async def test_metrics_record_route_templates_and_actual_http_status(tmp_path):
             await client.get("/metrics")
             metrics = await client.get("/metrics")
             assert metrics.status_code == 200
+            assert metrics.headers["content-type"].startswith("application/openmetrics-text;")
             assert (
                 'service_http_request_duration_seconds_count'
                 '{method="GET",route="/tickets/{ticket_id}",service="tickets",status="404"} 1.0'
@@ -29,3 +30,4 @@ async def test_metrics_record_route_templates_and_actual_http_status(tmp_path):
             assert 'route="/health",service="tickets",status="200"' in metrics.text
             assert missing_id not in metrics.text
             assert 'route="/metrics"' not in metrics.text
+            assert metrics.text.endswith("# EOF\n")
