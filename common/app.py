@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -14,6 +15,7 @@ from common.broker import Broker, outbox_loop
 from common.config import SERVICE_NAMES, Settings
 from common.database import Database
 from common.http import ServiceClient
+from common.observability import HttpMetrics, make_tracer_provider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -29,13 +31,14 @@ def create_app(settings: Settings, *, transport=None):
     if settings.service_name not in SERVICE_NAMES:
         raise ValueError("Unknown service name")
     api = importlib.import_module(f"services.{settings.service_name}.api")
+    tracer_provider = make_tracer_provider(settings)
 
     @asynccontextmanager
     async def lifespan(app):
         state = app.state
         state.settings = settings
         state.db = None
-        state.http = ServiceClient(settings, transport)
+        state.http = ServiceClient(settings, transport, tracer_provider=tracer_provider)
         state.broker = DisabledBroker()
         state.max_adapter = None
         task = None
@@ -70,9 +73,20 @@ def create_app(settings: Settings, *, transport=None):
             await state.http.close()
             if state.db:
                 await state.db.close()
+            if tracer_provider is not None:
+                await asyncio.to_thread(tracer_provider.shutdown)
 
     app = FastAPI(title=f"Service desk — {settings.service_name}", version="1.0.0", lifespan=lifespan)
     app.include_router(api.router)
+    if settings.observability_enabled:
+        metrics = HttpMetrics(settings.service_name)
+        app.add_middleware(metrics.middleware)
+        app.add_api_route("/metrics", metrics.scrape, methods=["GET"], include_in_schema=False)
+    if tracer_provider is not None:
+        FastAPIInstrumentor.instrument_app(
+            app, tracer_provider=tracer_provider,
+            excluded_urls=r"/(?:health|metrics)(?:\?.*)?$", exclude_spans=["receive", "send"],
+        )
 
     @app.exception_handler(IntegrityError)
     async def conflict(request, exc):

@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     equipment_url: str = "http://equipment:8000"
     attachments_url: str = "http://attachments:8000"
     http_timeout: float = 10
+    observability_enabled: bool = False
+    otlp_traces_endpoint: str = ""
 
     @model_validator(mode="after")
     def independent_default_database(self):
