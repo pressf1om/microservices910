@@ -154,7 +154,9 @@ jobs:
           context: .
           file: services/equipment/Dockerfile
           platforms: linux/amd64
-          push: true
+          outputs: type=registry,oci-mediatypes=false
+          provenance: false
+          sbom: false
           tags: cr.yandex/${{ env.YC_REGISTRY_ID }}/${{ env.IMAGE_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha,scope=equipment
       - name: Generate equipment credentials
